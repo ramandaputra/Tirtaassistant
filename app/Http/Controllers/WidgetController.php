@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ChatMessage;
 use App\Models\ChatSession;
+use App\Services\ChatAssistantService;
 use App\Services\GeminiService;
 use App\Services\VectorSearch;
 use Illuminate\Http\JsonResponse;
@@ -46,8 +47,12 @@ class WidgetController extends Controller
     /**
      * Send a message and receive an AI response.
      */
-    public function sendMessage(Request $request, GeminiService $gemini, VectorSearch $vectorSearch): JsonResponse
-    {
+    public function sendMessage(
+        Request $request,
+        GeminiService $gemini,
+        VectorSearch $vectorSearch,
+        ChatAssistantService $assistant
+    ): JsonResponse {
         $validated = $request->validate([
             'session_id' => ['required', 'string', 'uuid'],
             'message' => ['required', 'string', 'max:2000'],
@@ -66,32 +71,39 @@ class WidgetController extends Controller
             'content' => $validated['message'],
         ]);
 
-        try {
-            $searchResults = $vectorSearch->search($validated['message']);
-            $sources = $vectorSearch->getSources($searchResults);
+        $response = 'Maaf, terjadi kendala saat memproses pertanyaan Anda. Silakan coba lagi.';
+        $sources = [];
 
-            if (empty($searchResults)) {
-                $response = 'Maaf, saya tidak menemukan jawaban untuk pertanyaan tersebut di knowledge base yang tersedia.';
-            } else {
-                $context = $vectorSearch->buildContext($searchResults);
+        // Check for instant quick reply (greetings, pleasantries, quick buttons)
+        $quickReply = $assistant->findQuickReply($validated['message']);
+        if ($quickReply !== null) {
+            $response = $quickReply['content'];
+            $sources = $quickReply['sources'];
+        } else {
+            try {
+                $searchResults = $vectorSearch->search($validated['message']);
+                $sources = $vectorSearch->getSources($searchResults);
 
-                // Build conversation history from previous messages
-                $history = $session->messages()
-                    ->where('id', '<', $userMsg->id)
-                    ->orderBy('id')
-                    ->get()
-                    ->map(fn (ChatMessage $msg) => [
-                        'role' => $msg->role === 'user' ? 'user' : 'model',
-                        'parts' => [['text' => $msg->content]],
-                    ])
-                    ->toArray();
+                if (empty($searchResults)) {
+                    $response = 'Maaf, saya belum menemukan informasi mengenai hal tersebut di basis data kami. Silakan hubungi Customer Service Perumda Tirta Kepri atau coba gunakan kata kunci lain.';
+                } else {
+                    $context = $vectorSearch->buildContext($searchResults);
 
-                $response = $gemini->chat($validated['message'], $context, $history);
+                    // Build conversation history from previous messages (limited to recent turns for speed)
+                    $previousMessages = $session->messages()
+                        ->where('id', '<', $userMsg->id)
+                        ->orderByDesc('id')
+                        ->limit(4)
+                        ->get()
+                        ->reverse();
+
+                    $history = $assistant->formatHistory($previousMessages);
+                    $response = $gemini->chat($validated['message'], $context, $history)
+                        ?? 'Maaf, terjadi kendala saat memproses pertanyaan Anda. Silakan coba lagi.';
+                }
+            } catch (Throwable $exception) {
+                Log::error('Widget chat error.', ['exception' => $exception->getMessage()]);
             }
-        } catch (Throwable $exception) {
-            Log::error('Widget chat error.', ['exception' => $exception->getMessage()]);
-            $response = 'Maaf, terjadi kendala saat memproses pertanyaan Anda. Silakan coba lagi.';
-            $sources = [];
         }
 
         // Save AI response

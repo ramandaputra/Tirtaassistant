@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Models\ChatMessage;
 use App\Models\ChatSession;
+use App\Services\ChatAssistantService;
 use App\Services\GeminiService;
 use App\Services\VectorSearch;
 use Illuminate\Support\Facades\Log;
@@ -50,7 +51,9 @@ class ChatInterface extends Component
             'content' => 'Halo! Saya adalah TirtAssistant, AI Pembantu dari PERUMDA TIRTA KEPRI. Ada yang bisa saya bantu terkait?',
         ]);
 
-        $this->messages[] = $greeting->toArray();
+        $greetingArray = $greeting->toArray();
+        $greetingArray['time'] = $greeting->time;
+        $this->messages[] = $greetingArray;
     }
 
     public function openChat(): void
@@ -91,6 +94,9 @@ class ChatInterface extends Component
         /** @var VectorSearch $vectorSearch */
         $vectorSearch = app(VectorSearch::class);
 
+        /** @var ChatAssistantService $assistant */
+        $assistant = app(ChatAssistantService::class);
+
         $session = ChatSession::where('session_id', $this->sessionId)->first();
         if (! $session) {
             $this->createNewSession();
@@ -103,7 +109,9 @@ class ChatInterface extends Component
             'role' => 'user',
             'content' => $this->userMessage,
         ]);
-        $this->messages[] = $userMsg->toArray();
+        $userMsgArray = $userMsg->toArray();
+        $userMsgArray['time'] = $userMsg->time;
+        $this->messages[] = $userMsgArray;
         $messageText = $this->userMessage;
         $this->userMessage = '';
         $this->isTyping = true;
@@ -111,27 +119,30 @@ class ChatInterface extends Component
         $response = 'Maaf, terjadi kendala saat memproses pertanyaan Anda. Silakan coba lagi.';
         $sources = [];
 
-        try {
-            $searchResults = $vectorSearch->search($messageText);
-            $sources = $vectorSearch->getSources($searchResults);
-
-            if (empty($searchResults)) {
-                $response = 'Maaf, saya tidak menemukan jawaban untuk pertanyaan tersebut di knowledge base yang tersedia.';
-            } else {
-                $context = $vectorSearch->buildContext($searchResults);
-                $history = collect($this->messages)
-                    ->where('id', '!=', $userMsg->id)
-                    ->map(fn ($message) => [
-                        'role' => $message['role'] === 'user' ? 'user' : 'model',
-                        'parts' => [['text' => $message['content']]],
-                    ])
-                    ->toArray();
-                $response = $gemini->chat($messageText, $context, $history);
-            }
-        } catch (Throwable $exception) {
-            Log::error('Chat message could not be processed.', ['exception' => $exception->getMessage()]);
-        } finally {
+        // Check for instant quick reply (greetings, pleasantries, quick buttons)
+        $quickReply = $assistant->findQuickReply($messageText);
+        if ($quickReply !== null) {
+            $response = $quickReply['content'];
+            $sources = $quickReply['sources'];
             $this->isTyping = false;
+        } else {
+            try {
+                $searchResults = $vectorSearch->search($messageText);
+                $sources = $vectorSearch->getSources($searchResults);
+
+                if (empty($searchResults)) {
+                    $response = 'Maaf, saya belum menemukan informasi mengenai hal tersebut di basis data kami. Silakan hubungi Customer Service Perumda Tirta Kepri atau coba gunakan kata kunci lain.';
+                } else {
+                    $context = $vectorSearch->buildContext($searchResults);
+                    $history = $assistant->formatHistory($this->messages, $userMsg->id, 4);
+                    $response = $gemini->chat($messageText, $context, $history)
+                        ?? 'Maaf, terjadi kendala saat memproses pertanyaan Anda. Silakan coba lagi.';
+                }
+            } catch (Throwable $exception) {
+                Log::error('Chat message could not be processed.', ['exception' => $exception->getMessage()]);
+            } finally {
+                $this->isTyping = false;
+            }
         }
 
         $aiMsg = ChatMessage::create([
@@ -141,7 +152,9 @@ class ChatInterface extends Component
             'sources' => $sources,
         ]);
 
-        $this->messages[] = $aiMsg->toArray();
+        $aiMsgArray = $aiMsg->toArray();
+        $aiMsgArray['time'] = $aiMsg->time;
+        $this->messages[] = $aiMsgArray;
     }
 
     public function sendQuickMessage(string $message): void

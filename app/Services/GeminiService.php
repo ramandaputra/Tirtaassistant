@@ -34,7 +34,7 @@ class GeminiService
     public function generateEmbedding(string $text): ?array
     {
         try {
-            $response = Http::timeout(30)->post(
+            $response = Http::timeout(15)->connectTimeout(4)->post(
                 "{$this->baseUrl}/models/{$this->embeddingModel}:embedContent?key={$this->apiKey}",
                 [
                     'model' => "models/{$this->embeddingModel}",
@@ -72,7 +72,7 @@ class GeminiService
     public function generateQueryEmbedding(string $query): ?array
     {
         try {
-            $response = Http::timeout(30)->post(
+            $response = Http::timeout(8)->connectTimeout(3)->post(
                 "{$this->baseUrl}/models/{$this->embeddingModel}:embedContent?key={$this->apiKey}",
                 [
                     'model' => "models/{$this->embeddingModel}",
@@ -110,51 +110,75 @@ class GeminiService
      */
     public function chat(string $userMessage, string $context = '', array $history = []): ?string
     {
-        $systemInstruction = 'Anda adalah asisten AI yang cerdas dan membantu. '.
-            'Jawablah pertanyaan pengguna HANYA berdasarkan konteks dokumen yang diberikan. '.
-            'Jika informasi tidak ada dalam konteks, katakan dengan jujur bahwa Anda tidak menemukan '.
-            'informasi tersebut dalam dokumen yang tersedia. '.
-            'Gunakan Bahasa Indonesia yang baik dan jelas. '.
-            'Berikan jawaban yang terstruktur dan mudah dipahami.';
+        $systemInstruction = 'Anda adalah TirtAssistant, asisten AI resmi dari PERUMDA AIR MINUM TIRTA KEPRI. '.
+            'Jawablah pertanyaan pengguna secara ramah, akurat, jelas, terstruktur, dan LENGKAP berdasarkan konteks dokumen yang diberikan. '.
+            'Sajikan rincian data, biaya/tarif, klasifikasi, serta langkah-langkah atau prosedur secara jelas menggunakan poin/bullet list agar mudah dipahami. '.
+            'Hindari basa-basi pembuka yang bertele-tele, langsung berikan jawaban yang relevan dan tuntas. '.
+            'Jika informasi tidak tercantum dalam konteks dokumen, sampaikan dengan sopan bahwa informasi tersebut belum tersedia di knowledge base resmi PERUMDA AIR MINUM TIRTA KEPRI dan arahkan pelanggan untuk menghubungi layanan pelanggan/kantor terdekat.';
 
         $userContent = $context
             ? "Konteks dari dokumen:\n\n{$context}\n\n---\n\nPertanyaan: {$userMessage}"
             : $userMessage;
 
-        $contents = array_merge($history, [
+        // Keep only the most recent conversation history to minimize token overhead and latency
+        $recentHistory = array_slice($history, -4);
+
+        $contents = array_merge($recentHistory, [
             [
                 'role' => 'user',
                 'parts' => [['text' => $userContent]],
             ],
         ]);
 
-        $payload = [
-            'contents' => $contents,
-            'systemInstruction' => [
-                'parts' => [['text' => $systemInstruction]],
-            ],
-            'generationConfig' => [
-                'temperature' => 0.7,
-                'topK' => 40,
-                'topP' => 0.95,
-                'maxOutputTokens' => 2048,
-            ],
+        $baseGenerationConfig = [
+            'temperature' => 0.3,
+            'topK' => 40,
+            'topP' => 0.95,
+            'maxOutputTokens' => 1500,
         ];
 
-        // Candidate models in fallback order
+        // Fast candidate models in fallback order
         $candidateModels = array_unique(array_filter([
             $this->chatModel,
-            'gemini-3.5-flash',
             'gemini-3.5-flash-lite',
-            'gemini-flash-latest',
+            'gemini-3.1-flash-lite',
+            'gemini-3.1-flash-lite-preview',
+            'gemini-3.5-flash',
+            'gemini-3-flash-preview',
         ]));
 
         foreach ($candidateModels as $model) {
             try {
-                $response = Http::timeout(45)->post(
+                $generationConfig = $baseGenerationConfig;
+                // Add thinkingBudget = 0 for models that support it (non-lite models) to avoid slow thinking
+                if (! str_contains($model, 'lite')) {
+                    $generationConfig['thinkingConfig'] = [
+                        'thinkingBudget' => 0,
+                    ];
+                }
+
+                $payload = [
+                    'contents' => $contents,
+                    'systemInstruction' => [
+                        'parts' => [['text' => $systemInstruction]],
+                    ],
+                    'generationConfig' => $generationConfig,
+                ];
+
+                $response = Http::timeout(15)->connectTimeout(3)->post(
                     "{$this->baseUrl}/models/{$model}:generateContent?key={$this->apiKey}",
                     $payload
                 );
+
+                // If model does not support thinkingBudget (returns 400), retry once without thinkingConfig
+                if ($response->status() === 400 && isset($payload['generationConfig']['thinkingConfig'])) {
+                    $retryPayload = $payload;
+                    unset($retryPayload['generationConfig']['thinkingConfig']);
+                    $response = Http::timeout(15)->connectTimeout(3)->post(
+                        "{$this->baseUrl}/models/{$model}:generateContent?key={$this->apiKey}",
+                        $retryPayload
+                    );
+                }
 
                 if ($response->successful()) {
                     $data = $response->json();

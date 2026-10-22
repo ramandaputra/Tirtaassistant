@@ -6,6 +6,7 @@ use App\Models\DocumentChunk;
 use App\Models\KnowledgeDocument;
 use App\Services\DocumentProcessor;
 use App\Services\GeminiService;
+use App\Services\VectorSearch;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
@@ -91,6 +92,8 @@ class ProcessDocumentJob implements ShouldQueue
                 'status' => 'ready',
                 'chunk_count' => count($chunks),
             ]);
+
+            VectorSearch::clearChunksCache();
 
             $totalChunks = count($chunks);
             Log::info("Document {$document->id} processed: {$successfulChunks}/{$totalChunks} chunks embedded");

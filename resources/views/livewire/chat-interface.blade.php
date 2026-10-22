@@ -117,7 +117,7 @@
                                     <p>Saya <span class="font-bold text-[#1565C0]">TirtAssistant</span>, asisten virtual dari Perumda Air Minum Tirta Kepri.</p>
                                     <p class="mt-1.5">Ada yang bisa saya bantu?</p>
                                 </div>
-                                <span class="text-[10px] font-medium text-gray-400 mt-1 ml-1">{{ now()->format('H:i') }}</span>
+                                <span class="text-[10px] font-medium text-gray-400 mt-1 ml-1">{{ now()->timezone(config('app.timezone', 'Asia/Jakarta'))->format('H:i') }}</span>
                             </div>
                         </div>
 
@@ -150,7 +150,7 @@
                                         {{ $msg['content'] }}
                                     </div>
                                     <div class="flex items-center gap-1 mt-0.5 mr-1">
-                                        <span class="text-[10px] font-medium text-gray-400">{{ \Carbon\Carbon::parse($msg['time'] ?? now())->format('H:i') }}</span>
+                                        <span class="text-[10px] font-medium text-gray-400">{{ $msg['time'] ?? (isset($msg['created_at']) ? \Carbon\Carbon::parse($msg['created_at'])->timezone(config('app.timezone', 'Asia/Jakarta'))->format('H:i') : now()->timezone(config('app.timezone', 'Asia/Jakarta'))->format('H:i')) }}</span>
                                         <svg class="w-3 h-3 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path></svg>
                                     </div>
                                 </div>
@@ -183,7 +183,7 @@
                                             </div>
                                         @endif
                                     </div>
-                                    <span class="text-[10px] font-medium text-gray-400 mt-0.5 ml-1">{{ \Carbon\Carbon::parse($msg['time'] ?? now())->format('H:i') }}</span>
+                                    <span class="text-[10px] font-medium text-gray-400 mt-0.5 ml-1">{{ $msg['time'] ?? (isset($msg['created_at']) ? \Carbon\Carbon::parse($msg['created_at'])->timezone(config('app.timezone', 'Asia/Jakarta'))->format('H:i') : now()->timezone(config('app.timezone', 'Asia/Jakarta'))->format('H:i')) }}</span>
                                 </div>
                             </div>
                         @endif

@@ -5,6 +5,7 @@ namespace App\Livewire;
 use App\Jobs\ProcessDocumentJob;
 use App\Models\DocumentChunk;
 use App\Models\KnowledgeDocument;
+use App\Services\VectorSearch;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Component;
@@ -153,6 +154,7 @@ class KnowledgeManager extends Component
             Storage::delete('knowledge_base/'.$doc->filename);
             $doc->chunks()->delete();
             $doc->delete();
+            VectorSearch::clearChunksCache();
 
             if ($this->selectedDocId === $id) {
                 $this->closeInspectModal();

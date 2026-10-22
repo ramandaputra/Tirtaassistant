@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Livewire\KnowledgeManager;
 use App\Models\KnowledgeDocument;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -13,9 +14,20 @@ class KnowledgeBaseTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_knowledge_base_page_is_accessible(): void
+    public function test_guest_is_redirected_to_login_when_accessing_knowledge_base(): void
     {
         $response = $this->get('/knowledge-base');
+
+        $response->assertRedirect('/login');
+    }
+
+    public function test_authenticated_user_can_access_knowledge_base(): void
+    {
+        $user = User::factory()->create([
+            'username' => 'admin',
+        ]);
+
+        $response = $this->actingAs($user)->get('/knowledge-base');
 
         $response->assertStatus(200);
         $response->assertSee('Knowledge Base Management');
